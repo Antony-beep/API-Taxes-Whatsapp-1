@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Marketing WhatsApp API</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+        body { background-color: #f8f9fa; }
+        .card { border: none; shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        .drop-zone { border: 2px dashed #ccc; padding: 20px; text-align: center; cursor: pointer; background: #fff; }
+        .drop-zone:hover { background-color: #f1f1f1; border-color: #0d6efd; }
+    </style>
+</head>
+<body class="container py-5">
+
+    <div class="row justify-content-center">
+        <div class="col-md-8">
+            <div class="card p-4">
+                <h3 class="text-center mb-4">🚀 Lanzador de Campañas WhatsApp</h3>
+
+                <form id="campaignForm">
+                    
+                    <div class="mb-4">
+                        <label class="form-label fw-bold">1. Destinatarios</label>
+                        
+                        <div class="drop-zone mb-2" id="dropZone">
+                            <p class="mb-0 text-muted">Arrastra tu archivo Excel (.xlsx, .csv) aquí o haz clic</p>
+                            <input type="file" id="excelFile" accept=".xlsx, .xls, .csv" hidden>
+                        </div>
+                        <small class="text-success" id="fileStatus"></small>
+
+                        <div class="mt-2">
+                            <label class="form-label small">O ingresa manual (separados por coma):</label>
+                            <textarea class="form-control" id="manualNumbers" rows="2" placeholder="519999999, 518888888"></textarea>
+                        </div>
+                        <div class="form-text">Total detectados: <span id="countDisplay" class="fw-bold">0</span></div>
+                    </div>
+
+                    <div class="mb-4">
+                        <label class="form-label fw-bold">2. Configuración</label>
+                        <div class="row">
+                            <div class="col-md-6">
+                                <label class="small">Nombre Plantilla (Meta)</label>
+                                <input type="text" class="form-control" id="templateName" value="plantilla_taxes_1">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="small">Imagen Cabecera</label>
+                                <input type="file" class="form-control" id="imageFile" accept="image/*">
+                            </div>
+                        </div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary w-100 py-2 fw-bold" id="sendBtn">
+                        Lanzar Campaña
+                    </button>
+                </form>
+
+                <div class="mt-4 p-3 bg-dark text-white rounded d-none" id="consoleOutput">
+                    <pre class="mb-0 small" id="logText">Esperando comando...</pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let loadedNumbers = [];
+
+        // Lógica Excel (Arrastrar y Soltar)
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('excelFile');
+
+        dropZone.addEventListener('click', () => fileInput.click());
+
+        fileInput.addEventListener('change', (e) => processExcel(e.target.files[0]));
+
+        function processExcel(file) {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, { type: 'array' });
+                const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1 });
+                
+                // Aplanar array y limpiar
+                loadedNumbers = rows.flat().filter(n => n).map(String).map(n => n.replace(/\D/g, ''));
+                
+                document.getElementById('fileStatus').innerText = `✅ Archivo cargado: ${file.name}`;
+                updateCount();
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // Actualizar contador visual
+        function updateCount() {
+            const manual = document.getElementById('manualNumbers').value;
+            const manualArray = manual.split(',').map(n => n.trim().replace(/\D/g, '')).filter(n => n.length > 5);
+            const total = [...new Set([...loadedNumbers, ...manualArray])]; // Eliminar duplicados
+            document.getElementById('countDisplay').innerText = total.length;
+            return total;
+        }
+
+        document.getElementById('manualNumbers').addEventListener('input', updateCount);
+
+        // Enviar al Backend
+        document.getElementById('campaignForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const btn = document.getElementById('sendBtn');
+            const logBox = document.getElementById('consoleOutput');
+            const logText = document.getElementById('logText');
+            
+            btn.disabled = true;
+            btn.innerText = "Enviando...";
+            logBox.classList.remove('d-none');
+            logText.innerText = "> Iniciando proceso...";
+
+            // 1. Recopilar datos
+            const finalNumbers = updateCount();
+            const templateName = document.getElementById('templateName').value;
+            const imageFile = document.getElementById('imageFile').files[0];
+
+            if (finalNumbers.length === 0) {
+                alert("❌ No hay números válidos");
+                btn.disabled = false;
+                return;
+            }
+
+            // 2. Crear FormData
+            const formData = new FormData();
+            formData.append('numbers', JSON.stringify(finalNumbers)); // Enviamos array como string
+            formData.append('templateName', templateName);
+            
+            if (imageFile) {
+                formData.append('image', imageFile);
+            }
+
+            try {
+                // 3. Petición al Backend
+                const response = await fetch('/api/launch-campaign', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+
+                if (response.ok) {
+                    logText.innerText += `\n✅ Éxito: ${result.message}`;
+                    if(result.mediaId) logText.innerText += `\n📸 ID Imagen: ${result.mediaId}`;
+                    alert(`¡Campaña lanzada a ${finalNumbers.length} contactos!`);
+                } else {
+                    throw new Error(result.error || "Error desconocido");
+                }
+
+            } catch (error) {
+                logText.innerText += `\n❌ Error: ${error.message}`;
+                console.error(error);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "Lanzar Campaña";
+            }
+        });
+    </script>
+</body>
+</html>
